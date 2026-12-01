@@ -1,0 +1,97 @@
+name: Sync upstream (standalone)
+
+# 普通仓库（非 fork）的上游同步：fetch + merge + push。
+# 专有工作流使用上游不存在的文件名，merge 时天然无冲突。
+on:
+  schedule:
+    - cron: "20 20 * * *"   # 北京时间 04:20，与 fork 原生同步同频
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: sync-upstream-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      changed: ${{ steps.sync.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Configure git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Fetch upstream
+        run: |
+          set -euo pipefail
+          git remote remove upstream 2>/dev/null || true
+          git remote add upstream https://github.com/newbietan/CloudSSH.git
+          git fetch --no-tags upstream main
+
+      # 守卫：上游若出现与本仓库专有文件同名的文件，立即失败，不静默覆盖。
+      - name: Guard private filenames
+        run: |
+          set -euo pipefail
+          for f in .github/workflows/deploy-account.yml \
+                   .github/workflows/sync-upstream-standalone.yml; do
+            if git cat-file -e "upstream/main:${f}" 2>/dev/null; then
+              echo "::error title=同步守卫失败::上游出现专有文件 ${f}，请人工评估后再同步"
+              exit 1
+            fi
+          done
+
+      - name: Merge upstream, restore private files, push
+        id: sync
+        run: |
+          set -euo pipefail
+          before="$(git rev-parse HEAD)"
+          backup="$(mktemp -d)"
+          trap 'rm -rf "$backup"' EXIT
+
+          cp .github/workflows/deploy-account.yml          "$backup/deploy-account.yml"
+          cp .github/workflows/sync-upstream-standalone.yml "$backup/sync-upstream-standalone.yml"
+
+          if ! git merge --no-edit \
+                 -m "chore: sync upstream $(date -u +%Y-%m-%dT%H%M%SZ)" upstream/main; then
+            echo "::error title=上游同步冲突::git merge 与上游冲突，已中止且未推送任何变更；请人工解决后重跑"
+            echo "冲突文件：" >&2
+            git diff --name-only --diff-filter=U >&2 || true
+            git merge --abort || true
+            exit 1
+          fi
+
+          # 二次保险：恢复本地专有文件。
+          cp "$backup/deploy-account.yml"          .github/workflows/deploy-account.yml
+          cp "$backup/sync-upstream-standalone.yml" .github/workflows/sync-upstream-standalone.yml
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: restore local-only workflow files"
+          fi
+
+          after="$(git rev-parse HEAD)"
+          if [[ "$before" == "$after" ]]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=上游同步::本地已是最新，无需推送"
+          else
+            git push origin HEAD:main
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "::notice title=上游同步::已合并上游并推送 main"
+          fi
+
+      # GITHUB_TOKEN 的 push 不触发其他 workflow，必须显式触发部署。
+      - name: Trigger per-account deploy
+        if: steps.sync.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run deploy-account.yml --ref main
