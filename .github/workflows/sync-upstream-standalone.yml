@@ -62,7 +62,7 @@ jobs:
           cp .github/workflows/deploy-account.yml          "$backup/deploy-account.yml"
           cp .github/workflows/sync-upstream-standalone.yml "$backup/sync-upstream-standalone.yml"
 
-          if ! git merge --no-edit \
+          if ! git merge --no-edit --allow-unrelated-histories \
                  -m "chore: sync upstream $(date -u +%Y-%m-%dT%H%M%SZ)" upstream/main; then
             echo "::error title=上游同步冲突::git merge 与上游冲突，已中止且未推送任何变更；请人工解决后重跑"
             echo "冲突文件：" >&2
