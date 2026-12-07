@@ -77,6 +77,26 @@ jobs:
           cp "$backup/deploy-account.yml"          .github/workflows/deploy-account.yml
           cp "$backup/sync-upstream-standalone.yml" .github/workflows/sync-upstream-standalone.yml
           cp "$backup/auth-guard.yml"              .github/workflows/auth-guard.yml
+
+          # 强制登录默认值守卫：上游若改动顶层 REQUIRE_AUTH，统一恢复为 true。
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('wrangler.toml')
+          lines = p.read_text().split('\n')
+          in_top = False
+          hits = 0
+          for i, line in enumerate(lines):
+              s = line.strip()
+              if s.startswith('[') and s.endswith(']'):
+                  in_top = s == '[vars]'
+                  continue
+              if in_top and s.startswith('REQUIRE_AUTH'):
+                  lines[i] = 'REQUIRE_AUTH = "true"'
+                  hits += 1
+          if hits != 1:
+              raise SystemExit(f'expected 1 top-level REQUIRE_AUTH, got {hits}')
+          p.write_text('\n'.join(lines))
+          PY
           git add -A
           if ! git diff --cached --quiet; then
             git commit -m "chore: restore local-only workflow files"
