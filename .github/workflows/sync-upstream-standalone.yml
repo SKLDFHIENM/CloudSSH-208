@@ -44,7 +44,8 @@ jobs:
         run: |
           set -euo pipefail
           for f in .github/workflows/deploy-account.yml \
-                   .github/workflows/sync-upstream-standalone.yml; do
+                   .github/workflows/sync-upstream-standalone.yml \
+                   .github/workflows/auth-guard.yml; do
             if git cat-file -e "upstream/main:${f}" 2>/dev/null; then
               echo "::error title=同步守卫失败::上游出现专有文件 ${f}，请人工评估后再同步"
               exit 1
@@ -61,6 +62,7 @@ jobs:
 
           cp .github/workflows/deploy-account.yml          "$backup/deploy-account.yml"
           cp .github/workflows/sync-upstream-standalone.yml "$backup/sync-upstream-standalone.yml"
+          cp .github/workflows/auth-guard.yml              "$backup/auth-guard.yml"
 
           if ! git merge --no-edit --allow-unrelated-histories \
                  -m "chore: sync upstream $(date -u +%Y-%m-%dT%H%M%SZ)" upstream/main; then
@@ -74,6 +76,7 @@ jobs:
           # 二次保险：恢复本地专有文件。
           cp "$backup/deploy-account.yml"          .github/workflows/deploy-account.yml
           cp "$backup/sync-upstream-standalone.yml" .github/workflows/sync-upstream-standalone.yml
+          cp "$backup/auth-guard.yml"              .github/workflows/auth-guard.yml
           git add -A
           if ! git diff --cached --quiet; then
             git commit -m "chore: restore local-only workflow files"
