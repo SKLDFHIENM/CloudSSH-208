@@ -97,6 +97,22 @@ jobs:
               raise SystemExit(f'expected 1 top-level REQUIRE_AUTH, got {hits}')
           p.write_text('\n'.join(lines))
           PY
+
+          # 锁定阈值守卫：上游若改动 LOGIN_LOCKOUT_THRESHOLD，统一恢复为 3。
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/worker/user-db.ts')
+          text = p.read_text()
+          OLD = 'const LOGIN_LOCKOUT_THRESHOLD = 5;'
+          NEW = 'const LOGIN_LOCKOUT_THRESHOLD = 3;'
+          n5, n3 = text.count(OLD), text.count(NEW)
+          if n5 == 1 and n3 == 0:
+              p.write_text(text.replace(OLD, NEW))
+          elif n5 == 0 and n3 == 1:
+              pass
+          else:
+              raise SystemExit(f'unexpected lockout constants: OLD={n5} NEW={n3}')
+          PY
           git add -A
           if ! git diff --cached --quiet; then
             git commit -m "chore: restore local-only workflow files"
