@@ -4,7 +4,7 @@ name: Sync upstream (standalone)
 # 专有工作流使用上游不存在的文件名，merge 时天然无冲突。
 on:
   schedule:
-    - cron: "20 20 * * *"   # 北京时间 04:20，与 fork 原生同步同频
+    - cron: '7 * * * *'   # 高频轮询：上游发布后 30 分钟内同步
   workflow_dispatch:
 
 permissions:
