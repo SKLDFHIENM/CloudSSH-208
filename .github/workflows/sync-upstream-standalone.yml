@@ -1,7 +1,7 @@
 name: Sync upstream (standalone)
 
-# 普通仓库（非 fork）的上游同步：fetch + merge + push。
-# 专有工作流使用上游不存在的文件名，merge 时天然无冲突。
+# 上游同步：fetch + merge + 恢复本地 workflows 目录 + 安全守卫 + push。
+# 恢复整个 .github/workflows/ 是因为 GITHUB_TOKEN 无 workflows 权限，且上游工作流不纳入复刻。
 on:
   schedule:
     - cron: '23,53 * * * *'   # 每 30 分钟轮询上游
@@ -39,30 +39,28 @@ jobs:
           git remote add upstream https://github.com/newbietan/CloudSSH.git
           git fetch --no-tags upstream main
 
-      # 守卫：上游若出现与本仓库专有文件同名的文件，立即失败，不静默覆盖。
+      # 守卫：上游若出现与本仓库专有文件同名，立即失败，人工评估。
       - name: Guard private filenames
         run: |
           set -euo pipefail
           for f in .github/workflows/deploy-account.yml \
                    .github/workflows/sync-upstream-standalone.yml \
+                   .github/workflows/sync-upstream.yml \
                    .github/workflows/auth-guard.yml; do
             if git cat-file -e "upstream/main:${f}" 2>/dev/null; then
-              echo "::error title=同步守卫失败::上游出现专有文件 ${f}，请人工评估后再同步"
+              echo "::error title=同步守卫失败::上游出现专有文件 ${{f}}，请人工评估后再同步"
               exit 1
             fi
           done
 
-      - name: Merge upstream, restore private files, push
+      - name: Merge upstream, restore workflows and guards, push
         id: sync
         run: |
           set -euo pipefail
           before="$(git rev-parse HEAD)"
           backup="$(mktemp -d)"
           trap 'rm -rf "$backup"' EXIT
-
-          cp .github/workflows/deploy-account.yml          "$backup/deploy-account.yml"
-          cp .github/workflows/sync-upstream-standalone.yml "$backup/sync-upstream-standalone.yml"
-          cp .github/workflows/auth-guard.yml              "$backup/auth-guard.yml"
+          cp -r .github/workflows "$backup/workflows"
 
           if ! git merge --no-edit --allow-unrelated-histories \
                  -m "chore: sync upstream $(date -u +%Y-%m-%dT%H%M%SZ)" upstream/main; then
@@ -73,10 +71,9 @@ jobs:
             exit 1
           fi
 
-          # 二次保险：恢复本地专有文件。
-          cp "$backup/deploy-account.yml"          .github/workflows/deploy-account.yml
-          cp "$backup/sync-upstream-standalone.yml" .github/workflows/sync-upstream-standalone.yml
-          cp "$backup/auth-guard.yml"              .github/workflows/auth-guard.yml
+          # 恢复本地 workflows 目录：避免 GITHUB_TOKEN 无 workflows 权限导致 push 被拒。
+          rm -rf .github/workflows
+          cp -r "$backup/workflows" .github/workflows
 
           # 强制登录默认值守卫：上游若改动顶层 REQUIRE_AUTH，统一恢复为 true。
           python3 - <<'PY'
@@ -113,6 +110,7 @@ jobs:
           else:
               raise SystemExit(f'unexpected lockout constants: OLD={n5} NEW={n3}')
           PY
+
           git add -A
           if ! git diff --cached --quiet; then
             git commit -m "chore: restore local-only workflow files"
@@ -128,7 +126,6 @@ jobs:
             echo "::notice title=上游同步::已合并上游并推送 main"
           fi
 
-      # GITHUB_TOKEN 的 push 不触发其他 workflow，必须显式触发部署。
       - name: Trigger per-account deploy
         if: steps.sync.outputs.changed == 'true'
         env:
